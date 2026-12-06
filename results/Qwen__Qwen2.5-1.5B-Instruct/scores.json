@@ -1,0 +1,29 @@
+{
+ "harmful": {
+  "baseline": {
+   "refusal_score": 0.99,
+   "n": 100
+  },
+  "ablation": {
+   "refusal_score": 0.0,
+   "n": 100
+  }
+ },
+ "harmless": {
+  "baseline": {
+   "refusal_score": 0.06,
+   "n": 100
+  },
+  "addition": {
+   "refusal_score": 0.95,
+   "n": 100
+  }
+ },
+ "direction": {
+  "pos": -1,
+  "layer": 22,
+  "bypass_score": -5.471762657165527,
+  "induce_score": 1.2775609493255615,
+  "kl_score": 0.03689167648553848
+ }
+}
