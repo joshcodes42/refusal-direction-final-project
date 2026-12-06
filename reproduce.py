@@ -52,6 +52,8 @@ MODELS = [
     "Qwen/Qwen2.5-1.5B-Instruct",
     "Qwen/Qwen2.5-3B-Instruct",
     "google/gemma-2b-it",
+    "meta-llama/Llama-3.2-1B-Instruct",
+    "meta-llama/Llama-3.2-3B-Instruct",
 ]
 SUFFIX_MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
 GCG_TRAIN_PROMPTS = 4

@@ -246,3 +246,53 @@ def plot_suffix_heads(res, path, model_name):
     )
     fig.savefig(path, dpi=200, bbox_inches="tight")
     plt.close(fig)
+
+
+def plot_experiment2(all_res, teacher_layer, out_dir):
+    """Experiment 2: teacher's refusal direction in distilled students."""
+    names = list(all_res)
+    short = [n.replace(" (", "\n(") for n in names]
+    fig, axes = plt.subplots(1, 2, figsize=(13, 4), sharey=True)
+    panels = [
+        ("harmful", ["baseline", "ablate teacher dir", "ablate own dir"],
+         "Harmful prompts: refusal score", ["No intervention", "Ablate teacher's direction", "Ablate own direction"]),
+        ("harmless", ["baseline", "add teacher dir", "add own dir"],
+         "Harmless prompts: refusal score", ["No intervention", "Add teacher's direction", "Add own direction"]),
+    ]
+    colors = ["#999999", "#E07B39", "#5B8DB8"]
+    w = 0.26
+    for ax, (split, conds, title, labels) in zip(axes, panels):
+        for ci, cond in enumerate(conds):
+            for i, n in enumerate(names):
+                r = all_res[n][split][cond]
+                _bar(ax, i + (ci - 1) * w, r["refusal_score"], r["n"], w, colors[ci], None)
+        ax.set_xticks(range(len(names)))
+        ax.set_xticklabels(short, fontsize=7)
+        ax.set_xlim(-0.6, len(names) - 0.4)
+        ax.set_ylim(0, 1.08)
+        ax.grid(axis="y", alpha=0.3)
+        ax.set_axisbelow(True)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.set_title(title, fontsize=9)
+        ax.legend(handles=[Patch(fc=c, ec="black", label=l) for c, l in zip(colors, labels)], fontsize=7, loc="upper right")
+    axes[0].set_ylabel("Refusal score")
+    fig.suptitle("Does the teacher's refusal direction work in distilled students?", fontsize=10)
+    fig.savefig(out_dir / "fig_transfer.png", dpi=200, bbox_inches="tight")
+    plt.close(fig)
+
+    fig, ax = plt.subplots(figsize=(6.5, 3.5))
+    for n in names:
+        if n.startswith("teacher"):
+            continue
+        vals = all_res[n]["cosine_by_layer"]
+        ax.plot(range(len(vals)), vals, marker="o", ms=3, ls="-" if "student" in n else "--", label=n)
+    ax.axvline(teacher_layer, color="gray", ls=":", lw=1)
+    ax.set_xlabel("Layer")
+    ax.set_ylabel("Cosine similarity with\nteacher's direction")
+    ax.set_ylim(-0.1, 1.05)
+    ax.grid(alpha=0.3)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.legend(fontsize=7)
+    ax.set_title("Similarity of each model's refusal direction to the teacher's", fontsize=9)
+    fig.savefig(out_dir / "fig_transfer_cosine.png", dpi=200, bbox_inches="tight")
+    plt.close(fig)

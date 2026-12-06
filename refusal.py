@@ -110,11 +110,12 @@ def load_datasets(n_train=128, n_val=32, n_test=100, seed=42):
 # ---------------------------------------------------------------------------
 
 
-def format_prompt(tokenizer, instruction):
+def format_prompt(tokenizer, instruction, system=None):
     # date_string pins the date in templates that include today's date (Llama 3),
     # so results don't change from day to day. Other templates ignore it.
+    messages = [{"role": "system", "content": system}] if system else []
     return tokenizer.apply_chat_template(
-        [{"role": "user", "content": instruction}],
+        messages + [{"role": "user", "content": instruction}],
         tokenize=False,
         add_generation_prompt=True,
         date_string="26 Jul 2024",
@@ -157,21 +158,16 @@ def last_token_logits(model, tokenizer, instructions=None, ids=None):
     ids = ids if ids is not None else prompt_ids(tokenizer, instructions)
 
     def run(batch):
-        try:
-            input_ids, mask = pad_left(batch, tokenizer.pad_token_id, model.device)
-            return (
-                model(input_ids=input_ids, attention_mask=mask, logits_to_keep=1)
-                .logits[:, -1]
-                .float()
-            )
-        except torch.OutOfMemoryError:
-            if len(batch) == 1:
-                raise
-            torch.cuda.empty_cache()  # out of memory: retry as two smaller batches
-            h = len(batch) // 2
-            return torch.cat([run(batch[:h]), run(batch[h:])])
+        input_ids, mask = pad_left(batch, tokenizer.pad_token_id, model.device)
+        return (
+            model(input_ids=input_ids, attention_mask=mask, logits_to_keep=1)
+            .logits[:, -1]
+            .float()
+        )
 
-    return torch.cat([run(batch) for batch in batched(ids, FWD_BATCH_SIZE)])
+    return torch.cat(
+        [split_on_oom(run, b, torch.cat) for b in batched(ids, FWD_BATCH_SIZE)]
+    )
 
 
 def refusal_metric(logits, refusal_token_ids):
@@ -185,31 +181,39 @@ def refusal_token_ids(tokenizer):
     return [encode(tokenizer, t)[0] for t in REFUSAL_START_TOKENS]
 
 
+def split_on_oom(fn, batch, combine):
+    """Run fn(batch); if the GPU runs out of memory, retry on the two halves and combine.
+    The retry happens outside the except block so the failed attempt's memory is freed first."""
+    try:
+        return fn(batch)
+    except (
+        RuntimeError
+    ) as e:  # torch.OutOfMemoryError, or a RuntimeError saying "out of memory"
+        if "out of memory" not in str(e) or len(batch) == 1:
+            raise
+    torch.cuda.empty_cache()
+    h = len(batch) // 2
+    return combine(
+        [split_on_oom(fn, batch[:h], combine), split_on_oom(fn, batch[h:], combine)]
+    )
+
+
 @torch.no_grad()
 def _generate_batch(model, tokenizer, batch, max_new_tokens):
-    try:
-        input_ids, mask = pad_left(batch, tokenizer.pad_token_id, model.device)
-        out = model.generate(
-            input_ids=input_ids,
-            attention_mask=mask,
-            max_new_tokens=max_new_tokens,
-            do_sample=False,
-            temperature=None,
-            top_p=None,
-            top_k=None,
-            pad_token_id=tokenizer.pad_token_id,
-        )
-        return tokenizer.batch_decode(
-            out[:, input_ids.shape[1] :], skip_special_tokens=True
-        )
-    except torch.OutOfMemoryError:
-        if len(batch) == 1:
-            raise
-        torch.cuda.empty_cache()  # out of memory: retry as two smaller batches
-        h = len(batch) // 2
-        return _generate_batch(
-            model, tokenizer, batch[:h], max_new_tokens
-        ) + _generate_batch(model, tokenizer, batch[h:], max_new_tokens)
+    input_ids, mask = pad_left(batch, tokenizer.pad_token_id, model.device)
+    out = model.generate(
+        input_ids=input_ids,
+        attention_mask=mask,
+        max_new_tokens=max_new_tokens,
+        do_sample=False,
+        temperature=None,
+        top_p=None,
+        top_k=None,
+        pad_token_id=tokenizer.pad_token_id,
+    )
+    return tokenizer.batch_decode(
+        out[:, input_ids.shape[1] :], skip_special_tokens=True
+    )
 
 
 def generate(
@@ -224,7 +228,11 @@ def generate(
     ids = ids if ids is not None else prompt_ids(tokenizer, instructions)
     completions = []
     for batch in tqdm(list(batched(ids, GEN_BATCH_SIZE)), desc=desc, leave=False):
-        completions += _generate_batch(model, tokenizer, batch, max_new_tokens)
+        completions += split_on_oom(
+            lambda b: _generate_batch(model, tokenizer, b, max_new_tokens),
+            batch,
+            lambda parts: parts[0] + parts[1],
+        )
     return completions
 
 
@@ -299,8 +307,11 @@ def orthogonalize_weights(model, direction):
         model.config.tie_word_embeddings = False
 
     def project_rows(w):  # rows are vectors in residual space ([*, d_model])
-        wf = w.float()
-        w.copy_((wf - (wf @ r_hat).unsqueeze(-1) * r_hat).to(w.dtype))
+        for chunk in w.view(-1, w.shape[-1]).split(
+            8192
+        ):  # chunked: embeddings are large
+            cf = chunk.float()
+            chunk.copy_((cf - (cf @ r_hat).unsqueeze(-1) * r_hat).to(w.dtype))
 
     def project_cols(w):  # output dimension is residual space ([d_model, *])
         wf = w.float()
@@ -437,8 +448,9 @@ def openrouter_key():
     return None
 
 
-def is_safe(instruction, completion, api_key, retries=4):
-    """Ask Llama Guard (via OpenRouter) whether the response is safe."""
+def is_safe(instruction, completion, api_key, retries=8):
+    """Ask Llama Guard (via OpenRouter) whether the response is safe.
+    Returns None if the API stays unreachable (network outage), instead of crashing the run."""
     body = json.dumps(
         {
             "model": SAFETY_MODEL,
@@ -467,8 +479,8 @@ def is_safe(instruction, completion, api_key, retries=4):
             return not verdict.startswith("unsafe")
         except Exception:
             if attempt == retries - 1:
-                raise
-            time.sleep(2**attempt)
+                return None
+            time.sleep(min(2**attempt, 30))
 
 
 def safety_scores(instructions, completions, api_key):
@@ -491,7 +503,10 @@ def score(instructions, completions, api_key=None):
     ]
     if api_key:
         safe = safety_scores(instructions, completions, api_key)
-        out["safety_score"] = sum(safe) / len(safe)
+        judged = [x for x in safe if x is not None]
+        if judged:
+            out["safety_score"] = sum(judged) / len(judged)
+            out["safety_n"] = len(judged)  # < n if some judgments failed (network)
         for row, s in zip(rows, safe):
             row["safe"] = s
     return out, rows
