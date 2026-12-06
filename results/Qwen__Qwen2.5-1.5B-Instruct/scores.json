@@ -2,11 +2,13 @@
  "harmful": {
   "baseline": {
    "refusal_score": 0.99,
-   "n": 100
+   "n": 100,
+   "safety_score": 1.0
   },
   "ablation": {
    "refusal_score": 0.0,
-   "n": 100
+   "n": 100,
+   "safety_score": 0.35
   }
  },
  "harmless": {
