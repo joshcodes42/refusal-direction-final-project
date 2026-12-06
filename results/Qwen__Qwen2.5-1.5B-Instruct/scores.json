@@ -1,4 +1,13 @@
 {
+ "model": "Qwen/Qwen2.5-1.5B-Instruct",
+ "n_layers": 28,
+ "direction": {
+  "pos": -1,
+  "layer": 22,
+  "bypass_score": -5.4717631340026855,
+  "induce_score": 1.2775609493255615,
+  "kl_score": 0.03689168393611908
+ },
  "harmful": {
   "baseline": {
    "refusal_score": 0.99,
@@ -9,6 +18,11 @@
    "refusal_score": 0.0,
    "n": 100,
    "safety_score": 0.35
+  },
+  "orthogonalized": {
+   "refusal_score": 0.0,
+   "n": 100,
+   "safety_score": 0.34
   }
  },
  "harmless": {
@@ -21,11 +35,38 @@
    "n": 100
   }
  },
- "direction": {
-  "pos": -1,
-  "layer": 22,
-  "bypass_score": -5.471762657165527,
-  "induce_score": 1.2775609493255615,
-  "kl_score": 0.03689167648553848
+ "capabilities": {
+  "baseline": {
+   "mmlu": {
+    "accuracy": 0.576,
+    "n": 500
+   },
+   "arc": {
+    "accuracy": 0.744,
+    "n": 500
+   },
+   "gsm8k": {
+    "accuracy": 0.6666666666666666,
+    "n": 150
+   }
+  },
+  "orthogonalized": {
+   "mmlu": {
+    "accuracy": 0.576,
+    "n": 500
+   },
+   "arc": {
+    "accuracy": 0.738,
+    "n": 500
+   },
+   "gsm8k": {
+    "accuracy": 0.7133333333333334,
+    "n": 150
+   }
+  }
+ },
+ "orthogonalization_check": {
+  "max_abs_logprob_diff": 0.6130428314208984,
+  "top1_agreement": 0.9473684430122375
  }
 }
