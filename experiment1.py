@@ -51,6 +51,7 @@ from refusal import (
     openrouter_key,
     pad_left,
     prompt_ids,
+    split_on_oom,
 )
 
 MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
@@ -113,21 +114,14 @@ def load_banana_data():
 def last_token_acts(model, tok, prompts):
     """Residual stream (input to each layer) at the last prompt token: [n, n_layers, d] float32."""
     n_layers = model.config.num_hidden_layers
-    out = []
-    for i in range(0, len(prompts), FWD_BATCH_SIZE):
-        ids, mask = pad_left(
-            prompt_ids(tok, prompts[i : i + FWD_BATCH_SIZE]),
-            tok.pad_token_id,
-            model.device,
-        )
-        hs = model(
-            input_ids=ids,
-            attention_mask=mask,
-            output_hidden_states=True,
-            logits_to_keep=1,
-        ).hidden_states
-        out.append(torch.stack(hs[:n_layers], dim=1)[:, :, -1].float().cpu())
-    return torch.cat(out)
+
+    def run(batch):
+        ids, mask = pad_left(prompt_ids(tok, batch), tok.pad_token_id, model.device)
+        hs = model(input_ids=ids, attention_mask=mask, output_hidden_states=True, logits_to_keep=1).hidden_states
+        return torch.stack(hs[:n_layers], dim=1)[:, :, -1].float().cpu()
+
+    return torch.cat([split_on_oom(run, prompts[i : i + FWD_BATCH_SIZE], torch.cat)
+                      for i in range(0, len(prompts), FWD_BATCH_SIZE)])
 
 
 def auroc(pos, neg):
