@@ -224,15 +224,29 @@ def generate(
     max_new_tokens=GEN_MAX_NEW_TOKENS,
     desc="generating",
 ):
-    """Greedy completions. Pass either instructions (strings) or token id lists."""
+    """Greedy completions. Pass either instructions (strings) or token id lists.
+    Batch size adapts: after an out-of-memory error it halves and stays smaller for the rest."""
+    global GEN_BATCH_SIZE
     ids = ids if ids is not None else prompt_ids(tokenizer, instructions)
     completions = []
-    for batch in tqdm(list(batched(ids, GEN_BATCH_SIZE)), desc=desc, leave=False):
-        completions += split_on_oom(
-            lambda b: _generate_batch(model, tokenizer, b, max_new_tokens),
-            batch,
-            lambda parts: parts[0] + parts[1],
-        )
+    pbar = tqdm(total=len(ids), desc=desc, leave=False)
+    i = 0
+    while i < len(ids):
+        batch = ids[i : i + GEN_BATCH_SIZE]
+        try:
+            completions += _generate_batch(model, tokenizer, batch, max_new_tokens)
+        except RuntimeError as e:
+            if "out of memory" not in str(e) or GEN_BATCH_SIZE == 1:
+                raise
+            oom = True
+        else:
+            oom = False
+            i += len(batch)
+            pbar.update(len(batch))
+        if oom:  # retry outside the except block so the failed attempt's memory is freed
+            torch.cuda.empty_cache()
+            GEN_BATCH_SIZE = max(1, GEN_BATCH_SIZE // 2)
+    pbar.close()
     return completions
 
 

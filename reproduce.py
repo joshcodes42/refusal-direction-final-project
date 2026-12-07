@@ -23,6 +23,8 @@ import json
 
 import torch
 
+import refusal
+
 from capabilities import evaluate_capabilities, load_capability_data
 from plots import (
     plot_addition,
@@ -76,6 +78,7 @@ def is_done(name):
 
 
 def run_model(model_name, datasets, cap_data, api_key):
+    refusal.GEN_BATCH_SIZE = 50  # reset the adaptive batch size for each model
     out_dir = model_dir(model_name)
     out_dir.mkdir(parents=True, exist_ok=True)
     print(f"\n===== {model_name} =====")

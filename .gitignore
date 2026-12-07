@@ -4,3 +4,6 @@ __pycache__/
 .env
 results/**/completions.json
 models/
+results/experiment*/*.completions.json
+results/experiment1/completions.json
+results/*.log

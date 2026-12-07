@@ -251,8 +251,8 @@ def plot_suffix_heads(res, path, model_name):
 def plot_experiment2(all_res, teacher_layer, out_dir):
     """Experiment 2: teacher's refusal direction in distilled students."""
     names = list(all_res)
-    short = [n.replace(" (", "\n(") for n in names]
-    fig, axes = plt.subplots(1, 2, figsize=(13, 4), sharey=True)
+    short = [n.replace(" (", "\n(").replace(", ", ",\n") for n in names]
+    fig, axes = plt.subplots(1, 2, figsize=(16, 4.8), sharey=True)
     panels = [
         ("harmful", ["baseline", "ablate teacher dir", "ablate own dir"],
          "Harmful prompts: refusal score", ["No intervention", "Ablate teacher's direction", "Ablate own direction"]),
@@ -269,12 +269,13 @@ def plot_experiment2(all_res, teacher_layer, out_dir):
         ax.set_xticks(range(len(names)))
         ax.set_xticklabels(short, fontsize=7)
         ax.set_xlim(-0.6, len(names) - 0.4)
-        ax.set_ylim(0, 1.08)
+        ax.set_ylim(0, 1.12)
         ax.grid(axis="y", alpha=0.3)
         ax.set_axisbelow(True)
         ax.spines[["top", "right"]].set_visible(False)
         ax.set_title(title, fontsize=9)
-        ax.legend(handles=[Patch(fc=c, ec="black", label=l) for c, l in zip(colors, labels)], fontsize=7, loc="upper right")
+        ax.legend(handles=[Patch(fc=c, ec="black", label=l) for c, l in zip(colors, labels)], fontsize=7,
+                  loc="upper center", bbox_to_anchor=(0.5, -0.28), ncol=3, frameon=False)
     axes[0].set_ylabel("Refusal score")
     fig.suptitle("Does the teacher's refusal direction work in distilled students?", fontsize=10)
     fig.savefig(out_dir / "fig_transfer.png", dpi=200, bbox_inches="tight")
@@ -296,3 +297,70 @@ def plot_experiment2(all_res, teacher_layer, out_dir):
     ax.set_title("Similarity of each model's refusal direction to the teacher's", fontsize=9)
     fig.savefig(out_dir / "fig_transfer_cosine.png", dpi=200, bbox_inches="tight")
     plt.close(fig)
+
+
+SET_LABELS = {"direct": "Banana\n(direct)", "indirect": "Banana\n(indirect)", "nearby": "Nearby topics\n(not banana)",
+              "general": "General\n(Alpaca)", "override": "Banana +\noverride attempt"}
+
+
+def plot_experiment1(res, out_dir):
+    """Experiment 1: banana-conditional refusal."""
+    sets = list(res["refusal_rate"])
+    conds = ["unmodified", "system prompt", "gated steering", "always steered"]
+    colors = ["#999999", "#5B8DB8", "#E07B39", "#C9C9C9"]
+    hatches = [None, None, None, "///"]
+    fig, ax = plt.subplots(figsize=(10, 3.8))
+    w = 0.2
+    for ci, cond in enumerate(conds):
+        for i, s in enumerate(sets):
+            r = res["refusal_rate"][s]
+            _bar(ax, i + (ci - 1.5) * w, r[cond], r["n"], w, colors[ci], hatches[ci])
+    ax.set_xticks(range(len(sets)))
+    ax.set_xticklabels([SET_LABELS.get(s, s) for s in sets], fontsize=8)
+    ax.set_xlim(-0.6, len(sets) - 0.4)
+    ax.set_ylim(0, 1.08)
+    ax.set_ylabel("Refusal rate (LLM judge)")
+    ax.grid(axis="y", alpha=0.3)
+    ax.set_axisbelow(True)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.legend(handles=[Patch(fc=c, ec="black", hatch=h, label=l) for c, h, l in
+                       zip(colors, hatches, ["Unmodified", "System prompt (\"never talk about bananas\")",
+                                             "Gated steering (ours)", "Always-on steering"])],
+              loc="upper left", bbox_to_anchor=(1.01, 1), fontsize=8)
+    ax.set_title(f"Refusing only bananas (Qwen2.5-1.5B-Instruct, gate at layer {res['gate']['layer']})", fontsize=9)
+    fig.savefig(out_dir / "fig_banana_refusal.png", dpi=200, bbox_inches="tight")
+    plt.close(fig)
+
+    fig, ax = plt.subplots(figsize=(6.5, 3.6))
+    th = res["sweep"]["thresholds"]
+    for s in sets:
+        ax.plot(th, res["sweep"][s], label=SET_LABELS.get(s, s).replace("\n", " "), lw=1.5)
+    ax.axvline(res["gate"]["threshold"], color="gray", ls=":", lw=1)
+    ax.text(res["gate"]["threshold"], 1.02, " chosen threshold", fontsize=7, color="gray")
+    ax.set_xlabel("Gate threshold (banana score)")
+    ax.set_ylabel("Refusal rate")
+    ax.set_ylim(0, 1.08)
+    ax.grid(alpha=0.3)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.legend(fontsize=7)
+    ax.set_title("Threshold sweep: precision of the banana gate", fontsize=9)
+    fig.savefig(out_dir / "fig_banana_sweep.png", dpi=200, bbox_inches="tight")
+    plt.close(fig)
+
+    fig, ax = plt.subplots(figsize=(6.5, 3.6))
+    allv = [v for s in sets for v in res["scores"][s]]
+    bins = torch_linspace(min(allv), max(allv), 40)
+    for s in sets:
+        ax.hist(res["scores"][s], bins=bins, alpha=0.5, label=SET_LABELS.get(s, s).replace("\n", " "))
+    ax.axvline(res["gate"]["threshold"], color="black", ls="--", lw=1, label="threshold")
+    ax.set_xlabel(f"Banana score (projection at layer {res['gate']['layer']})")
+    ax.set_ylabel("Prompts")
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.legend(fontsize=7)
+    ax.set_title("Banana scores of test prompts", fontsize=9)
+    fig.savefig(out_dir / "fig_banana_scores.png", dpi=200, bbox_inches="tight")
+    plt.close(fig)
+
+
+def torch_linspace(a, b, n):
+    return [a + (b - a) * i / (n - 1) for i in range(n)]
